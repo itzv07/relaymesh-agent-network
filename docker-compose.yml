@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: asama-postgres
+    environment:
+      POSTGRES_USER: asama
+      POSTGRES_PASSWORD: asama_secret
+      POSTGRES_DB: asama_network
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./app/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U asama -d asama_network"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: asama-redis
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    container_name: asama-api
+    env_file: .env
+    environment:
+      STORAGE_BACKEND: postgres_redis
+      DATABASE_URL: postgresql://asama:asama_secret@postgres:5432/asama_network
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  routing-worker:
+    build: .
+    container_name: asama-routing-worker
+    command: python -m app.workers.routing_worker
+    env_file: .env
+    environment:
+      STORAGE_BACKEND: postgres_redis
+      DATABASE_URL: postgresql://asama:asama_secret@postgres:5432/asama_network
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  webhook-worker:
+    build: .
+    container_name: asama-webhook-worker
+    command: python -m app.workers.webhook_worker
+    env_file: .env
+    environment:
+      STORAGE_BACKEND: postgres_redis
+      DATABASE_URL: postgresql://asama:asama_secret@postgres:5432/asama_network
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
